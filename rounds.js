@@ -415,6 +415,11 @@ interviewRounds.push({
     },
     {
       question: 'Cache-aware 路由怎么避免热点实例？λ 怎么定，跨实例共享 KV 又怎么做？',
+      basics: {
+        text: '路由就是决定把请求派给哪个模型实例。同一个模型可以跑多个副本，每个副本有自己的队列，也可能缓存了不同的请求前缀。\n\n模型先读输入，这一步叫 Prefill。每一层 Attention 会给输入 token 算出 K 和 V，把它们存下来就是 KV Cache。之后生成新 token 时，可以直接使用这些历史 K/V。两个请求如果开头的 token 完全相同，后来的请求可以复用这段开头已有的 K/V，省掉对应的 Prefill。这就是前缀缓存命中。\n\nCache-aware 路由同时看缓存和排队。Cache Score 衡量命中能省多少计算，Load Score 衡量实例还有多少余量。λ 是两者的权重，调大更偏向命中，调小更偏向空闲实例。热门前缀总往同一个实例送，就容易形成热点。跨实例共享时，空闲实例可以拉取已有的兼容 KV，是否划算取决于传输耗时和重算耗时。',
+        routing: { initialQueue: 30, maxQueue: 40, cachedPrefill: 5, uncachedQueue: 1, uncachedPrefill: 20 },
+        sources: [{ label: 'vLLM 前缀缓存', url: 'https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/' }],
+      },
       answer: '只按最长可复用前缀选 worker，热门前缀会把请求集中到已有副本，排队时间可能超过省下的 prefill 时间。可以用 scoreᵢ=λ·Cᵢ+(1−λ)·Lᵢ，λ 在 0 到 1 之间，C 是归一化的缓存收益，L 是归一化的负载余量，分数越高越优先。缓存收益可按可复用 token 折算成预计省下的时间，负载可结合排队 prefill tokens、活跃 decode blocks 和可用 KV 容量。临近饱和的实例先做限流或过滤。\n\nλ 用同一批 trace 回放选定。扫并发、热前缀比例和输入输出长度，看 P95 TTFT、P95 ITL、SLO 以内的 goodput，以及按 token 统计的前缀命中率。适度降低缓存权重会牺牲部分本地命中，但可能显著减少尾延迟。线上可随负载调权重，并加平滑或滞回来避免抖动。\n\n跨实例共享要分为查索引和搬数据。索引记录可复用前缀及缓存位置。数据面可以拉取兼容的远端 KV 块，也可以给高频前缀扩副本。先校验模型版本、token 前缀、位置语义、KV 布局与租户隔离，再比较复制或加载时间和重算时间。NIXL 可承担数据搬运，实际复用需要推理引擎的 KV Connector 接入。\n\nDynamo 已经将前缀命中抵扣到 prefill 成本，再与潜在 decode blocks 和可选的活跃请求成本合并，还支持按负载衰减命中权重。公开的 kvcr 策略也会给可从 peer 拉取的块计分。可以对比的扩展是把命中、排队和链路开销都折成预计毫秒，并按热前缀控制副本数。用同一套 trace 对照 Dynamo 的基线，再报告 SLO 和成本差异。',
       example: {
         text: '例如走热门实例可再省 8 ms prefill，但会多排队 20 ms。对当前请求来说，预计 TTFT 更好的就是轻载实例。若同一个前缀反复出现，再比较把 KV 复制到轻载实例的一次性成本与后续请求能省下的重算时间。',
@@ -439,6 +444,25 @@ interviewRounds.push({
     },
     {
       question: 'W4A4 稀疏 Kernel 怎么实现？4 Tile 共用 Bitmap、Split-K、双缓冲和 M16N8K64 各起什么作用？',
+      basics: {
+        text: 'W4A4 指权重和激活都用 4 bit 表示。权重是模型参数，激活是输入或中间计算的数值。Bitmap（位图）用一串 0 和 1 标记权重位置，1 表示这个位置保留了非零值，0 表示还原时填零。这样权重数据里只需要连续存放非零值。',
+        examples: [
+          {
+            text: '拿下标 3 举例，对应 bit 是 1。它前面只有一个 1，所以跳过第一个非零值 3，取到 −2。数前面有几个 1 的操作就是 popcount。Tile 是切出来的一小块矩阵。四个 Tile 共用一份位图时，可以把位图分成四段，各段记录对应 Tile 的位置。',
+            code: {
+              caption: '用 Bitmap 找回权重',
+              text: '下标  0  1  2   3  4  5  6  7\n权重  0  3  0  -2  0  0  5  0\n位图  0  1  0   1  0  0  1  0\n\n实际存的非零值：[3, -2, 5]',
+            },
+          },
+          {
+            text: 'M16N8K64 描述一次矩阵乘加处理多大的块。放在线性层里，M=16 是输入行数，可以理解为 16 个 token 的激活。N=8 是这块计算的输出通道数。K=64 表示每个输出元素要累加 64 项乘积。如果实际 K=128，就沿 K 分成两块，把两次的部分和加到同一个输出块。\n\n连起来看，先从显存读 Bitmap 和非零权重，按位置填零并拼好矩阵块，再发普通 MMA。软件位图省的是显存搬运，拼好的小块仍按密集矩阵计算。',
+            code: {
+              caption: 'M16N8K64 的矩阵形状',
+              text: 'A [16 × 64] × B [64 × 8]\n    M    K      K    N\n            ↓\n       C [16 × 8]\n           M    N',
+            },
+          },
+        ],
+      },
       answer: '先明确数据格式。以 INT4×INT4 为例，权重可做对称 per-channel 或 per-group 量化，激活可做 per-token 量化，Tensor Core 做整数乘加并累加到 INT32。K 方向若用不同 group scale，各组要保留部分和，按各自 sW×sA 缩放后再合并。若一整行/列在 K 上共用 scale，可以在 epilogue 统一处理。\n\nM16N8K64 是单次 MMA 的计算形状：16×64 和 64×8 的片段产出 16×8 的部分和，K=64 个 INT4 元素对应 32 Byte 的原始一维数据。WMMA API 提供 warp 级 fragment 操作。这个形状的具体 PTX 路径可用 mma.sync.aligned.m16n8k64 的 s4/s32 变体。CTA 的输出 Tile 可由多个这种指令 Tile 组成，选型时要看小 batch 下的 padding 和并行度。硬件 mma.sp 需要指令规定的结构稀疏和元数据编码。软件 Bitmap 可以先展开成密集片段，再走普通 MMA。\n\n4 Tile 共用 1 Bitmap 可以用一个示例布局解释：一份 Bitmap 里分出四个 Tile 各自的 bit 区间，同时给出每个 Tile 的非零值起点或可推导的前缀计数。某位置的 bit 为 1 时，用该 Tile 的非零起点加上前面 bit 的 popcount，定位 packed INT4 值，再把它填回目标 fragment。这样能合并元数据读取并摊薄头部开销。若仍是一位置一位，四个 Tile 合放不会减少原始 mask 的位数，收益要实测。\n\n算子流水线可以把下一块的 Bitmap、压缩权重和激活异步预取到另一组缓冲，在当前块上解码、重建稠密片段并发 MMA，等消费者释放缓冲后才继续写入。这样就把题面里的 LSBD 落到「稀疏加载 → 重建 → 密集乘加」的三个阶段。GEMM 的 Split-K 沿归约轴把 K 段分给不同 CTA，小 batch 下能增加可并行工作，但要付出部分和的额外归约。Split-K 也要配合量化组边界。\n\n典型适用场景是小 batch Decode、权重带宽成为瓶颈且稀疏率足够高。用同精度 Dense W4A4 做基线，比较实际 HBM 字节、解码与同步成本、端到端延迟和精度。四 Tile 的具体编码规则或加速比用真实项目数据说明。',
       example: {
         text: '若每个 INT4 权重位置用 1 bit mask，密度为 d，光非零值和 mask 就约占 0.5d+0.125 Byte/位置。要比密集 INT4 的 0.5 Byte 小，理想情况下稀疏率得超过 25%。实际还要算 offset、对齐和解码，越过这个存储阈值后还要测性能。',

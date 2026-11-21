@@ -189,6 +189,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visibl
 .question-toggle::after { transform: translate(-50%, -50%) rotate(90deg); }
 .question[open] > summary .question-toggle::after { display: none; }
 .question-answer { min-width: 0; padding: 0 .45rem .95rem 0; }
+.answer-section-title { max-width: 48rem; margin: .15rem 0 .3rem; color: #513889; font-size: 1rem; line-height: 1.5; }
+.answer-advanced-title { margin-top: 1rem; padding-top: .72rem; border-top: 1px solid var(--border); }
 .questions p { max-width: 48rem; margin: .38rem 0 0; color: #4d445e; font-size: 1rem; line-height: 1.75; overflow-wrap: anywhere; white-space: pre-line; }
 .question-details { max-width: 48rem; margin-top: .55rem; }
 .question-details > summary {
@@ -210,6 +212,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visibl
 .example-table :is(th, td) { padding: .34rem .28rem; border-bottom: 1px solid #e7def2; text-align: center; }
 .example-table th:first-child { width: 48%; text-align: left; overflow-wrap: anywhere; }
 .example-table thead { background: #efe7fa; }
+.routing-control {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .16rem .65rem;
+  max-width: 29rem; color: #453366; font-weight: 650;
+}
+.routing-queue-value { font-variant-numeric: tabular-nums; }
+.routing-slider { grid-column: 1 / -1; width: 100%; min-height: 2.2rem; margin: 0; accent-color: var(--purple); }
+.routing-example .example-table { width: min(100%, 29rem); margin: .52rem 0 .45rem; }
+.routing-example .example-table th:first-child { width: 34%; }
+.routing-outcome { font-weight: 650; }
 .tree-example {
   margin: 0 0 .68rem; padding: .55rem .7rem; border: 1px solid #e7def2; border-radius: .36rem;
   background: #fff; color: #453366; white-space: pre-wrap; font: .94rem/1.5 ui-monospace, monospace;

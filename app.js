@@ -42,31 +42,37 @@ function makeReferences(sources) {
   return references;
 }
 
+function makeExampleTable({ caption, columns, rows }) {
+  const table = element('table', 'example-table');
+  table.append(element('caption', '', caption));
+  const header = table.createTHead().insertRow();
+  for (const title of columns) {
+    const cell = element('th', '', title);
+    cell.scope = 'col';
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const [label, ...values] of rows) {
+    const row = body.insertRow();
+    const heading = element('th', '', label);
+    heading.scope = 'row';
+    row.append(heading);
+    for (const value of values) row.append(element('td', '', value));
+  }
+  return table;
+}
+
+function appendParagraphs(container, text) {
+  for (const paragraph of text.split('\n\n')) {
+    container.append(element('p', '', paragraph));
+  }
+}
+
 function makeQuestionContent({ table: exampleTable, tree, text, code }) {
   const content = element('div', 'question-detail-content');
   if (tree) content.append(element('pre', 'tree-example', tree));
-  if (exampleTable) {
-    const table = element('table', 'example-table');
-    table.append(element('caption', '', exampleTable.caption));
-    const header = table.createTHead().insertRow();
-    for (const title of exampleTable.columns) {
-      const cell = element('th', '', title);
-      cell.scope = 'col';
-      header.append(cell);
-    }
-    const body = table.createTBody();
-    for (const [label, ...values] of exampleTable.rows) {
-      const row = body.insertRow();
-      const heading = element('th', '', label);
-      heading.scope = 'row';
-      row.append(heading);
-      for (const value of values) row.append(element('td', '', value));
-    }
-    content.append(table);
-  }
-  for (const paragraph of text.split('\n\n')) {
-    content.append(element('p', '', paragraph));
-  }
+  if (exampleTable) content.append(makeExampleTable(exampleTable));
+  appendParagraphs(content, text);
   if (code) {
     const figure = element('figure', 'answer-code');
     const block = element('pre');
@@ -77,10 +83,52 @@ function makeQuestionContent({ table: exampleTable, tree, text, code }) {
   return content;
 }
 
+function makeRoutingExample({ initialQueue, maxQueue, cachedPrefill, uncachedQueue, uncachedPrefill }) {
+  const panel = element('div', 'question-detail-content routing-example');
+  const label = element('label', 'routing-control');
+  const slider = element('input', 'routing-slider');
+  slider.type = 'range';
+  slider.min = 0;
+  slider.max = maxQueue;
+  slider.value = initialQueue;
+  const queueValue = element('span', 'routing-queue-value');
+  queueValue.setAttribute('aria-hidden', 'true');
+  label.append(element('span', '', '实例 A 的排队时间'), queueValue, slider);
+
+  const millis = (value) => value + ' ms';
+  const uncachedTotal = uncachedQueue + uncachedPrefill;
+  const table = makeExampleTable({
+    caption: '同一请求的首 token 耗时（示意）',
+    columns: ['实例', '排队', 'Prefill', '合计'],
+    rows: [
+      ['A · 命中前缀', millis(initialQueue), millis(cachedPrefill), millis(initialQueue + cachedPrefill)],
+      ['B · 重新计算', millis(uncachedQueue), millis(uncachedPrefill), millis(uncachedTotal)],
+    ],
+  });
+  const cachedRow = table.tBodies[0].rows[0];
+  const outcome = element('p', 'routing-outcome');
+  outcome.setAttribute('role', 'status');
+  function update() {
+    const wait = slider.valueAsNumber;
+    const total = wait + cachedPrefill;
+    slider.setAttribute('aria-valuetext', wait + ' 毫秒');
+    queueValue.textContent = millis(wait);
+    cachedRow.cells[1].textContent = millis(wait);
+    cachedRow.cells[3].textContent = millis(total);
+    outcome.textContent = total === uncachedTotal
+      ? '预计首 token 时间相同'
+      : '预计 ' + (total < uncachedTotal ? 'A' : 'B') + ' 先出首 token';
+  }
+  slider.addEventListener('input', update);
+  update();
+  panel.append(label, table, outcome);
+  return panel;
+}
+
 function makeQuestionList(questions, heading, firstNumber) {
   const list = element('ol', 'questions');
   if (firstNumber !== 1) list.start = firstNumber;
-  for (const { question, answer, example, note, sources } of questions) {
+  for (const { question, basics, answer, example, note, sources } of questions) {
     const item = element('li');
     const questionCard = element('details', 'question');
     const prompt = element('summary');
@@ -91,7 +139,16 @@ function makeQuestionList(questions, heading, firstNumber) {
     prompt.append(title);
 
     const answerBody = element('div', 'question-answer');
-    for (const paragraph of answer.split('\n\n')) answerBody.append(element('p', '', paragraph));
+    if (basics) {
+      const subheading = heading === 'h5' ? 'h6' : 'h5';
+      answerBody.append(element(subheading, 'answer-section-title', '基础概念'));
+      appendParagraphs(answerBody, basics.text);
+      if (basics.routing) answerBody.append(makeRoutingExample(basics.routing));
+      for (const basicExample of basics.examples ?? []) answerBody.append(makeQuestionContent(basicExample));
+      if (basics.sources?.length) answerBody.append(makeReferences(basics.sources));
+      answerBody.append(element(subheading, 'answer-section-title answer-advanced-title', '进阶回答'));
+    }
+    appendParagraphs(answerBody, answer);
     if (example) answerBody.append(makeQuestionContent(example));
     if (note) {
       const details = element('details', 'question-details');
@@ -166,7 +223,9 @@ for (const round of interviewRounds) {
     round.date,
     ...(round.keywords ?? round.tags ?? []),
     ...sections.map(({ title }) => title),
-    ...questions.flatMap(({ question, answer, example, note }) => [question, answer, example?.text, note?.text]),
+    ...questions.flatMap(({ question, basics, answer, example, note }) => [
+      question, basics?.text, ...(basics?.examples ?? []).map(({ text }) => text), answer, example?.text, note?.text,
+    ]),
   ].join(' '));
   const card = makeRound(round, sections, questionCount);
   companies.get(round.company).records.push({ card, searchableText, questionCount });
