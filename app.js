@@ -3,6 +3,7 @@
 const search = document.getElementById('search');
 const companyList = document.getElementById('company-list');
 const allCompanies = document.getElementById('all-companies');
+const authorSelect = document.getElementById('author-select');
 const companyGroups = document.getElementById('company-groups');
 const catalogueTitle = document.getElementById('catalogue-title');
 const resultCount = document.getElementById('result-count');
@@ -10,6 +11,7 @@ const empty = document.getElementById('empty');
 const reset = document.getElementById('reset');
 
 const companies = new Map();
+const authors = new Set();
 let selectedCompany = '';
 let questionTotal = 0;
 
@@ -40,6 +42,27 @@ function makeReferences(sources) {
     references.append(link);
   }
   return references;
+}
+
+function makeRoundSources(sources) {
+  const originals = [];
+  const references = [];
+  for (const source of sources) {
+    const host = new URL(source.url).hostname;
+    if (host === 'www.xiaohongshu.com' || host.endsWith('.nowcoder.com')) {
+      originals.push(source);
+    } else {
+      references.push(source);
+    }
+  }
+  const footer = element('footer', 'round-sources');
+  if (originals.length) footer.append(makeReferences(originals));
+  if (references.length) {
+    const more = element('details', 'technical-references');
+    more.append(element('summary', '', '技术参考（' + references.length + '）'), makeReferences(references));
+    footer.append(more);
+  }
+  return footer;
 }
 
 function makeExampleTable({ caption, columns, rows }) {
@@ -204,13 +227,41 @@ function makeRound(round, sections, questionCount) {
     body.append(makeQuestionList(questions, title ? 'h5' : 'h4', firstNumber));
     firstNumber += questions.length;
   }
-  if (round.sources?.length) body.append(makeReferences(round.sources));
+  if (round.sources?.length) body.append(makeRoundSources(round.sources));
   card.append(summary, body);
   return card;
 }
 
+function roundOrder(round) {
+  if (Number.isFinite(round.order)) return round.order;
+  const match = (round.round || round.title).match(/^第?\s*(\d+|[一二三四五六七八九十])\s*[面轮]/);
+  if (!match) return Number.MAX_SAFE_INTEGER;
+  return Number(match[1]) || '一二三四五六七八九十'.indexOf(match[1]) + 1;
+}
+
+function makeSeries(group) {
+  const series = element('section', 'interview-series');
+  series.id = 'series-' + group.key;
+  const heading = element('div', 'series-heading');
+  if (group.author) heading.append(element('strong', 'series-author', group.author));
+  if (group.role) heading.append(element('span', 'series-role', group.role));
+  series.setAttribute('aria-label', [group.author, group.role].filter(Boolean).join(' · '));
+  const rounds = element('div', 'series-rounds');
+  group.records.sort((a, b) => a.order - b.order);
+  rounds.append(...group.records.map(({ card }) => card));
+  series.append(heading, rounds);
+  return series;
+}
+
 for (const round of interviewRounds) {
-  if (!companies.has(round.company)) companies.set(round.company, { records: [] });
+  if (!companies.has(round.company)) companies.set(round.company, { groups: new Map() });
+  if (round.author) authors.add(round.author);
+  const { groups } = companies.get(round.company);
+  // A series identifies one interview process. Separate applications can have identical display names.
+  const key = round.series || round.id;
+  if (!groups.has(key)) {
+    groups.set(key, { key, author: round.author, role: round.role, records: [] });
+  }
   const sections = round.sections ?? [{ questions: round.questions }];
   const questions = sections.flatMap((section) => section.questions);
   const questionCount = questions.length;
@@ -218,6 +269,8 @@ for (const round of interviewRounds) {
 
   const searchableText = normalize([
     round.company,
+    round.author,
+    round.role,
     round.title,
     round.round,
     round.date,
@@ -228,7 +281,7 @@ for (const round of interviewRounds) {
     ]),
   ].join(' '));
   const card = makeRound(round, sections, questionCount);
-  companies.get(round.company).records.push({ card, searchableText, questionCount });
+  groups.get(key).records.push({ card, searchableText, questionCount, order: roundOrder(round) });
 }
 
 const stats = document.getElementById('stats');
@@ -244,37 +297,59 @@ for (const [label, value] of [
 
 function updateLibrary() {
   const terms = normalize(search.value).trim().split(/\s+/).filter(Boolean);
+  const author = authorSelect.value;
   allCompanies.setAttribute('aria-pressed', String(!selectedCompany));
-  for (const button of companyList.children) {
-    button.setAttribute('aria-pressed', String(button.value === selectedCompany));
-  }
 
+  let availableCompanies = 0;
   let companyCount = 0;
   let rounds = 0;
   let questions = 0;
-  for (const [name, { records, section, heading }] of companies) {
+  for (const [name, { groups, button, section, heading }] of companies) {
     const companyMatches = !selectedCompany || name === selectedCompany;
+    let availableRounds = 0;
     let visibleRounds = 0;
-    for (const { card, searchableText, questionCount } of records) {
-      const matches = companyMatches && terms.every((term) => searchableText.includes(term));
-      card.hidden = !matches;
-      if (matches) {
-        visibleRounds += 1;
-        questions += questionCount;
+    for (const group of groups.values()) {
+      const authorMatches = !author || group.author === author;
+      if (authorMatches) availableRounds += group.records.length;
+      let hasMatch = false;
+      for (const { card, searchableText, questionCount } of group.records) {
+        const matches = authorMatches && companyMatches && terms.every((term) => searchableText.includes(term));
+        card.hidden = !matches;
+        if (matches) {
+          hasMatch = true;
+          visibleRounds += 1;
+          questions += questionCount;
+        }
       }
+      if (group.series) group.series.hidden = !hasMatch;
     }
+    button.hidden = !availableRounds;
+    button.setAttribute('aria-pressed', String(name === selectedCompany));
+    button.querySelector('.nav-count').textContent = availableRounds;
+    if (availableRounds) availableCompanies += 1;
     heading.hidden = Boolean(selectedCompany);
     section.hidden = !visibleRounds;
     companyCount += Number(visibleRounds > 0);
     rounds += visibleRounds;
   }
+  document.getElementById('nav-total').textContent = availableCompanies;
   catalogueTitle.textContent = selectedCompany || '全部公司';
   const count = rounds + ' 场面经 · ' + questions + ' 道题';
   resultCount.textContent = selectedCompany ? count : companyCount + ' 家公司 · ' + count;
   empty.hidden = rounds > 0;
 }
 
-document.getElementById('nav-total').textContent = companies.size;
+for (const author of [...authors].sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
+  authorSelect.add(new Option(author, author));
+}
+authorSelect.parentElement.hidden = authors.size === 0;
+authorSelect.addEventListener('change', () => {
+  const current = companies.get(selectedCompany);
+  if (current && authorSelect.value && ![...current.groups.values()].some(group => group.author === authorSelect.value)) {
+    selectedCompany = '';
+  }
+  updateLibrary();
+});
 allCompanies.addEventListener('click', () => {
   selectedCompany = '';
   updateLibrary();
@@ -284,11 +359,15 @@ for (const [name, company] of sortedCompanies) {
   const button = element('button', 'nav-item');
   button.type = 'button';
   button.value = name;
-  button.append(icon('company'), element('span', '', name), element('span', 'nav-count', company.records.length));
+  button.append(icon('company'), element('span', '', name), element('span', 'nav-count'));
   button.addEventListener('click', () => {
     selectedCompany = name;
     updateLibrary();
+    if (catalogueTitle.getBoundingClientRect().top < 0) {
+      catalogueTitle.scrollIntoView({ block: 'start' });
+    }
   });
+  company.button = button;
   companyList.append(button);
 
   company.section = element('section', 'company-group');
@@ -296,7 +375,14 @@ for (const [name, company] of sortedCompanies) {
   company.heading = element('h3', 'company-heading');
   company.heading.append(icon('company'), name);
   const list = element('div', 'round-list');
-  list.append(...company.records.map(({ card }) => card));
+  for (const group of company.groups.values()) {
+    if (group.author || group.role) {
+      group.series = makeSeries(group);
+      list.append(group.series);
+    } else {
+      list.append(...group.records.map(({ card }) => card));
+    }
+  }
   company.section.append(company.heading, list);
   companyGroups.append(company.section);
 }
@@ -321,6 +407,7 @@ search.addEventListener('keydown', (event) => {
 });
 reset.addEventListener('click', () => {
   selectedCompany = '';
+  authorSelect.value = '';
   search.value = '';
   search.focus();
   updateLibrary();
@@ -331,6 +418,22 @@ if (!interviewRounds.length) {
   reset.hidden = true;
 }
 updateLibrary();
+
+function showLinkedInterview() {
+  const target = document.getElementById(location.hash.slice(1));
+  if (!target?.matches('.interview-series, .round')) return;
+  if (target.hidden || target.closest('[hidden]')) {
+    selectedCompany = '';
+    authorSelect.value = '';
+    search.value = '';
+    updateLibrary();
+  }
+  if (target.matches('.round')) target.open = true;
+  target.scrollIntoView({ block: 'start' });
+}
+
+if (location.hash) showLinkedInterview();
+window.addEventListener('hashchange', showLinkedInterview);
 
 const canvas = document.getElementById('hero-art');
 const context = canvas.getContext('2d');
