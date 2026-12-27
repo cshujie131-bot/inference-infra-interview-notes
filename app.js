@@ -221,6 +221,12 @@ function makeRound(round, sections, questionCount) {
   summary.append(tile, copy, side);
 
   const body = element('div', 'round-body');
+  if (round.projectContext) {
+    const context = element('details', 'project-context');
+    context.append(element('summary', '', '项目背景（推测）'));
+    appendParagraphs(context, round.projectContext);
+    body.append(context);
+  }
   let firstNumber = 1;
   for (const { title, questions } of sections) {
     if (title) body.append(element('h4', 'question-section-title', title));
@@ -274,6 +280,7 @@ for (const round of interviewRounds) {
     round.title,
     round.round,
     round.date,
+    round.projectContext,
     ...(round.keywords ?? round.tags ?? []),
     ...sections.map(({ title }) => title),
     ...questions.flatMap(({ question, basics, answer, example, note }) => [

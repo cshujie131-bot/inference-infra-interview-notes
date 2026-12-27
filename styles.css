@@ -190,6 +190,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .round[open] .chevron { transform: translateY(.22rem) rotate(225deg); }
 .round-body { padding: 0 1.08rem 1.05rem; border-top: 1px solid #eeebf4; }
+.project-context { border-bottom: 1px solid var(--border); }
+.project-context > summary {
+  width: fit-content; padding: .7rem .4rem; cursor: pointer;
+  color: var(--purple-ink); font-size: .92rem; font-weight: 650;
+}
+.project-context > summary:hover { text-decoration: underline; text-underline-offset: .18em; }
+.project-context p {
+  max-width: 48rem; margin: 0 0 .8rem .4rem; padding-left: .8rem; border-left: 2px solid #cfbdf1;
+  font-size: 1rem; line-height: 1.75; color: #4d445e; overflow-wrap: anywhere;
+}
 .question-section-title {
   margin: 0; padding: .8rem 0 .1rem .55rem; color: #513889; font-size: 1.08rem; line-height: 1.5;
 }

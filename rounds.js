@@ -12,6 +12,7 @@ const interviewRounds = [
     id: 'xiaohongshu-inference-infra',
     company: '小红书',
     title: '推理 Infra 面试',
+    projectContext: '从三种投机解码方法的实测对比和 AWQ-FP8 追问看，可能做过推理引擎的解码加速和低精度部署。DFlash 跑得更快、W8A8 提速 1.2～1.3× 都是本场题设，具体模型、卡型和并发未给出。',
     keywords: ['投机解码', 'KV Cache', 'FP8 量化'],
     questions: [
       {
@@ -113,6 +114,7 @@ interviewRounds.push({
   id: 'microsoft-inference-infra',
   company: '微软',
   title: '推理 Infra 面试',
+  projectContext: '面试官从 Draft 训练数据和 Loss 问到推理接入、验收和实测偏差。可能参与过草稿模型的训练与服务评测，也做过 AWQ 式通道缩放结合 FP8 的校准实验。题目没有提供实际跑分。',
   keywords: ['投机解码', 'MoE', '模型量化'],
   sections: [
     {
@@ -262,7 +264,7 @@ keep_kv_rows = [0] + accepted_rows
           sources: [awq, gptq],
         },
         {
-          question: 'FP8 W8A8 怎么选 Scale？Calibration Data 有什么用？',
+          question: '你的 AWQ-FP8 项目里，通道缩放和 FP8 W8A8 的 Scale 怎么选？Calibration Data 有什么用？',
           answer: '先选 kernel 支持的 FP8 格式和 scale 粒度，例如权重 per-channel / per-block、激活静态 per-tensor 或动态 per-token。用 q=cast_fp8(clip(x/s)) 的约定，最简单的 scale 是该组 amax 除以格式的最大有限值，比如 E4M3 的 448。更激进的 clipping 可以减弱极少数离群值对大多数值分辨率的影响。\n\n静态激活 scale 用有代表性的校准样本统计激活范围，可比较不同 clipping 阈值下的层输出误差。动态 scale 在推理时按当前 token 或块算 amax，并把归约、cast 的成本计入性能。若叠加 AWQ 式通道等价缩放，还要校准这组通道缩放，并验证 W 与 A 一起量化后的误差。',
           sources: [awq, fp8Schemes, { label: 'FP8 格式论文', url: 'https://arxiv.org/abs/2209.05433' }],
         },
@@ -299,6 +301,19 @@ keep_kv_rows = [0] + accepted_rows
             dspark,
             { label: 'vLLM 投机解码指标', url: 'https://docs.vllm.ai/en/latest/features/speculative_decoding/acceptance_metrics/' },
           ],
+        },
+      ],
+    },
+    {
+      title: '项目追问 · 实测对比',
+      questions: [
+        {
+          question: '你实际测下来，DFlash、DSpark、EAGLE3 各自表现怎么样？',
+          answer: '按任务和并发分别给结果。固定 Target、硬件、采样参数和输入输出长度，先报关闭投机时的基线，再列三种方法的平均接受草稿数、每轮总产出、整轮耗时和端到端加速比。把额外显存和最高可用并发也列出来。没有实测记录时，不能用论文数字代替。',
+        },
+        {
+          question: '为什么你的结果和论文结论不一致？具体定位到哪一步了？',
+          answer: '先对齐计时范围、接受长度是否含额外 token、模型版本和并发。若接受长度就不同，先查数据分布、采样方式和草稿预算。若接受长度接近但速度不同，把一轮拆成起草、验证、验收和 KV 更新，逐项对照时间线。最后只改一个因素重跑，看差距是否缩小。',
         },
       ],
     },
@@ -380,6 +395,10 @@ interviewRounds.push({
         { label: 'vLLM DCP 的 LSE 合并代码', url: 'https://github.com/vllm-project/vllm/blob/main/vllm/v1/attention/ops/dcp.py#L441-L503' },
       ],
     },
+    {
+      question: '你实际实现过 Pipeline Parallel 吗？具体负责了哪一段？',
+      answer: '先说清是配置现成框架、改过调度，还是实现过跨 Stage 通信。挑一条请求，讲清分层、微批编号、激活传输、末级采样和下一步 token 回传。拿时间线指出哪一级在等、改完气泡缩小多少。只做过配置时，说明实际调过的参数和对照结果即可。',
+    },
   ],
 });
 
@@ -387,6 +406,7 @@ interviewRounds.push({
   id: 'tencent-hunyuan-kernels-kv-routing',
   company: '腾讯混元',
   title: '算子与 KV Cache 路由',
+  projectContext: '题目可能对应几段独立经历。服务侧用前缀命中和排队负载选择实例，并通过仿真估算 P/D 配比。算子侧通过位图压缩稀疏数据，让 W4A4 矩阵乘减少无效访存。硬件指令部分也可能是通用基础考查。',
   keywords: ['Blackwell', 'Dynamo', 'W4A4'],
   questions: [
     {
