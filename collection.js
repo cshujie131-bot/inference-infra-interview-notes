@@ -2865,8 +2865,21 @@ interviewRounds.push({
       "answer": "可以用长序列 Prefill 作例子。先画出本地 Q 就绪、KV 聚合和 Attention 启动的时间线，再指出哪段等待落在关键路径上。用同一批输入比较整块聚合与分块重叠，分别报首 token 延迟和峰值工作区。"
     },
     {
-      "question": "分布式 Prefill 里 All-Gather 聚合的是什么？换成 Ring 会减少多少通信？",
-      "answer": "每卡负责一段 query 时，可沿序列维聚合各卡对应的 K 和 V。若完整 KV 大小为 S，均分 p 份，标准环形 Gather 每卡发约 (p−1)S/p。Ring Attention 如果也遍历所有块，字节量同阶。它能边收边算并减小中间缓冲，收益取决于关键路径上少等了多久。"
+      "question": "Prefill 做上下文并行（CP）时，Q、K、V 沿序列维均分到 4 张卡，Q 留在本卡。All-Gather 和 Ring Attention 分别怎么传 KV？通信量差多少？",
+      "answer": "完整轮转时，两者通信量相同。常规 All-Gather 先收齐全序列的 K、V，再用本地 Q 算 Attention。Ring Attention 让 KV 块沿环传递，边收下一块边算当前块，用在线 Softmax 合并各块结果。它能隐藏部分通信等待，也不用同时存下全部 KV。\n\n以单层、单请求、PCP = 4 为例。8192 个 token 每卡分到 2048 个，假设有 8 个 KV 头，每头 128 维，BF16 每元素 2 字节。每卡 KV 大小为 2048 × 8 × 128 × 2（K 和 V）× 2 字节 = 8 MiB，完整 KV 为 32 MiB。\n\n环形 All-Gather 和完整轮转的 Ring Attention 都传 3 轮。每卡发 3 × 8 = 24 MiB，也收 24 MiB。全组按发送量统计为 4 × 24 = 96 MiB，同一笔传输只计一次。",
+      "example": {
+        "table": {
+          "caption": "Ring Attention · 沿 0 → 1 → 2 → 3 → 0 传递，以 GPU 3 为例",
+          "columns": ["本地计算（固定 Q₃）", "发给 GPU 0", "从 GPU 2 收"],
+          "rows": [
+            ["第 1 步 · 读 KV₃", "KV₃", "KV₂"],
+            ["第 2 步 · 读 KV₂", "KV₂", "KV₁"],
+            ["第 3 步 · 读 KV₁", "KV₁", "KV₀"],
+            ["第 4 步 · 读 KV₀", "—", "—"]
+          ]
+        },
+        "text": "为什么算 4 步只传 3 轮？KV₃ 本来就在 GPU 3 上，其余 3 块来自同一请求的其他位置。双缓冲只需两个 8 MiB 的块槽，一个供当前计算和发送，另一个接收下一块。这里的 16 MiB 只算轮转缓冲区。\n\n若完整 KV 为 S 字节、均分到 p 张卡，每卡发送量和接收量各为 (p−1)S/p。因果掩码可以跳过不可见块的计算，只有通信调度也实际少传了 KV，传输量才会下降。"
+      }
     },
     {
       "question": "原来的 All-Gather 完全不能和计算重叠吗？",
